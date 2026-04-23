@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>AR 양치질 시뮬레이터 (동작 감지)</title>
+    <style>
+        * { box-sizing: border-box; user-select: none; -webkit-user-select: none; font-family: 'Pretendard', sans-serif; margin: 0; padding: 0; }
+        body, html { width: 100%; height: 100%; background-color: #f4f6f8; overflow: hidden; }
+
+        /* 준비 화면 */
+        #prep-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; background-color: #fff9e6; }
+        .prep-title { font-size: 2.5rem; font-weight: bold; margin-bottom: 30px; text-align: center; color: #333; }
+        .items-container { display: flex; gap: 20px; }
+        .item-box { width: 150px; height: 150px; background: white; border: 4px dashed #ccc; border-radius: 20px; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 4rem; cursor: pointer; transition: 0.3s; }
+        .item-box.active { border-color: #4CAF50; background: #e8f5e9; transform: scale(1.05); }
+        .item-label { font-size: 1.2rem; font-weight: bold; margin-top: 10px; color: #555; }
+        .start-btn { margin-top: 40px; padding: 15px 40px; font-size: 1.5rem; font-weight: bold; color: white; background: #ccc; border: none; border-radius: 30px; pointer-events: none; }
+        .start-btn.ready { background: #ff5722; pointer-events: auto; cursor: pointer; }
+
+        /* 메인 화면 */
+        #main-screen { position: relative; width: 100%; height: 100%; display: none; background: #000; }
+        #webcam { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+
+        /* UI 오버레이 - 왼쪽 상단 이미지 가이드 */
+        .guide-container { position: absolute; top: 20px; left: 20px; background: rgba(255, 255, 255, 0.95); border-radius: 20px; padding: 15px; box-shadow: 0 4px 15px rgba(0,0,0,0.3); border: 4px solid #e91e63; z-index: 10; display: flex; flex-direction: column; align-items: center; width: 240px; }
+        .task-image { width: 100%; height: 180px; object-fit: cover; border-radius: 10px; background: #eee; margin-bottom: 10px; }
+        .current-task { font-size: 1.8rem; font-weight: bold; color: #e91e63; text-align: center; word-break: keep-all; }
+
+        /* UI 오버레이 - 중앙 상단 타이머 */
+        .timer-container { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); background: rgba(255, 255, 255, 0.95); border-radius: 20px; padding: 15px 30px; box-shadow: 0 4px 15px rgba(0,0,0,0.3); z-index: 10; width: 400px; text-align: center; }
+        .progress-bar-bg { width: 100%; height: 25px; background: #eee; border-radius: 12px; overflow: hidden; margin-bottom: 10px; }
+        .progress-bar-fill { height: 100%; background: #4CAF50; width: 0%; transition: width 0.5s linear; }
+        .time-text { font-size: 1.5rem; font-weight: bold; color: #333; }
+
+        /* 캐릭터 및 경고 */
+        .character-overlay { position: absolute; bottom: 30px; right: 30px; width: 140px; z-index: 5; animation: bounce 2s infinite; }
+        @keyframes bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-20px); } }
+
+        #warning-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(255, 0, 0, 0.7); z-index: 20; display: none; flex-direction: column; align-items: center; justify-content: center; animation: flash 0.5s infinite alternate; }
+        @keyframes flash { from { opacity: 0.6; } to { opacity: 0.9; } }
+        .warning-text { font-size: 3.5rem; font-weight: bold; color: white; text-align: center; line-height: 1.4; }
+
+        /* 보상 */
+        #reward-screen { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #ffeb3b; z-index: 30; display: none; flex-direction: column; align-items: center; justify-content: center; }
+        .stamp { font-size: 6rem; color: #e91e63; border: 10px solid #e91e63; border-radius: 50%; padding: 40px; font-weight: bold; transform: scale(0); animation: stamp-pop 0.5s forwards; background: white; }
+        @keyframes stamp-pop { to { transform: scale(1) rotate(-10deg); } }
+        .streak-text { margin-top: 30px; font-size: 2rem; font-weight: bold; }
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+</head>
+<body>
+
+    <div id="prep-screen">
+        <div class="prep-title">스스로 양치 준비!</div>
+        <div class="items-container">
+            <div class="item-box" id="item-cup" onclick="toggleItem('cup')">💧<div class="item-label">물컵</div></div>
+            <div class="item-box" id="item-brush" onclick="toggleItem('brush')">🪥<div class="item-label">칫솔</div></div>
+        </div>
+        <button class="start-btn" id="start-btn" onclick="startBrushing()">카메라 켜기!</button>
+    </div>
+
+    <div id="main-screen">
+        <video id="webcam" autoplay playsinline></video>
+        
+        <div class="guide-container">
+            <img id="task-img" class="task-image" src="" alt="가이드이미지">
+            <div id="task-text" class="current-task">윗니 앞면 닦기!</div>
+        </div>
+
+        <div class="timer-container">
+            <div class="progress-bar-bg"><div id="progress-bar" class="progress-bar-fill"></div></div>
+            <div id="time-text" class="time-text">남은 시간: 0:00</div>
+        </div>
+
+        <img src="https://encrypted-tbn1.gstatic.com/images?q=tbn:ANd9GcTl9NGBzw4nfYEmTKxbCyNlkC9Z5YhSBDbI3aSc0BRcIMO-uZWv" class="character-overlay">
+        
+        <div id="warning-overlay">
+            <div class="warning-text">얼음! 멈췄어요!<br>다시 슥삭슥삭 움직여요!</div>
+        </div>
+    </div>
+
+    <div id="reward-screen">
+        <div class="stamp">참 잘했어요!</div>
+        <div id="streak-msg" class="streak-text"></div>
+    </div>
+
+    <script>
+        // --- 설정 데이터 (8장 이미지) ---
+        const IMAGE_URLS = [
+            "https://i.pinimg.com/236x/6f/70/68/6f7068bd87a679b24a300c712d361fa2.jpg",        
+            "https://i.pinimg.com/1200x/a6/d7/26/a6d7267d052b899acabb3baff6a6386f.jpg",       
+            "https://i.pinimg.com/236x/bc/07/94/bc0794dda3c7a69c7b433a97c1f6f4a2.jpg",        
+            "https://i.pinimg.com/1200x/b8/dd/07/b8dd07fcb0c965c890484cee5e345d9f.jpg",       
+            "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcS99gQ6y5K09O42Y5-LrwB4MTZNloHZH7-3gg&s", 
+            "https://i.pinimg.com/736x/d3/71/1b/d3711b0917b1d9a7f88f2562e717ed88.jpg",        
+            "https://i.pinimg.com/1200x/30/df/b3/30dfb3eba4146587b189b6b2a2cf10d7.jpg",       
+            "https://i.pinimg.com/736x/0f/a7/ca/0fa7cafe2108466ce0721688b1609fa6.jpg"         
+        ];
+
+        const tasks = [
+            "윗니 앞면 닦기!", "아랫니 앞면 닦기!", "앞니 전체 닦기!", 
+            "윗니 안쪽 닦기!", "아랫니 안쪽 닦기!", "왼쪽 어금니 닦기!", 
+            "오른쪽 어금니 닦기!", "혓바닥 닦기!"
+        ];
+
+        let itemsReady = { cup: false, brush: false };
+        let isRunning = false;
+        let isMoving = false;
+        let lastHandPos = { x: 0, y: 0 };
+        let totalElapsed = 0;
+        let mainTimer;
+        
+        const STAGE_SEC = 25; // 각 구간당 25초
+        const TOTAL_SEC = tasks.length * STAGE_SEC;
+
+        const synth = window.speechSynthesis;
+        const warnVoice = new SpeechSynthesisUtterance("움직이세요! 양치질 하세요!");
+        warnVoice.lang = 'ko-KR';
+
+        function toggleItem(item) {
+            itemsReady[item] = !itemsReady[item];
+            document.getElementById(`item-${item}`).classList.toggle('active', itemsReady[item]);
+            document.getElementById('start-btn').classList.toggle('ready', itemsReady.cup && itemsReady.brush);
+        }
+
+        async function startBrushing() {
+            const videoElement = document.getElementById('webcam');
+            const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+            
+            hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+            hands.onResults(onHandResults);
+
+            const camera = new Camera(videoElement, {
+                onFrame: async () => { await hands.send({image: videoElement}); },
+                width: 1280, height: 720
+            });
+
+            await camera.start();
+            document.getElementById('prep-screen').style.display = 'none';
+            document.getElementById('main-screen').style.display = 'block';
+            isRunning = true;
+            updateUI(); 
+            runLoop();
+        }
+
+        function onHandResults(results) {
+            if (!isRunning) return;
+            
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+                const currentPos = landmarks[8]; 
+                
+                const dist = Math.sqrt(Math.pow(currentPos.x - lastHandPos.x, 2) + Math.pow(currentPos.y - lastHandPos.y, 2));
+                
+                if (dist > 0.01) {
+                    isMoving = true;
+                    hideWarning();
+                } else {
+                    isMoving = false;
+                }
+                lastHandPos = currentPos;
+            } else {
+                isMoving = false;
+                showWarning();
+            }
+        }
+
+        function runLoop() {
+            mainTimer = setInterval(() => {
+                if (isMoving) {
+                    totalElapsed++;
+                    updateUI();
+                    if (totalElapsed >= TOTAL_SEC) finish();
+                } else {
+                    showWarning();
+                }
+            }, 1000);
+        }
+
+        function updateUI() {
+            const idx = Math.min(Math.floor(totalElapsed / STAGE_SEC), tasks.length - 1);
+            const totalRemain = TOTAL_SEC - totalElapsed;
+            
+            document.getElementById('task-text').innerText = tasks[idx];
+            document.getElementById('task-img').src = IMAGE_URLS[idx];
+            
+            const min = Math.floor(totalRemain / 60);
+            const sec = (totalRemain % 60).toString().padStart(2, '0');
+            document.getElementById('time-text').innerText = `전체 남은 시간: ${min}:${sec}`;
+            
+            document.getElementById('progress-bar').style.width = `${(totalElapsed / TOTAL_SEC) * 100}%`;
+        }
+
+        function showWarning() {
+            document.getElementById('warning-overlay').style.display = 'flex';
+            if (!synth.speaking) synth.speak(warnVoice);
+        }
+
+        function hideWarning() {
+            document.getElementById('warning-overlay').style.display = 'none';
+        }
+
+        function finish() {
+            isRunning = false;
+            clearInterval(mainTimer);
+            document.getElementById('main-screen').style.display = 'none';
+            document.getElementById('reward-screen').style.display = 'flex';
+            
+            let streak = parseInt(localStorage.getItem('brushingStreak') || '0') + 1;
+            localStorage.setItem('brushingStreak', streak);
+            document.getElementById('streak-msg').innerText = `오늘로 연속 ${streak}일 차 성공!`;
+        }
+    </script>
+</body>
+</html>
